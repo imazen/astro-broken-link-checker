@@ -88,7 +88,7 @@ describe('Astro Broken Links Checker Integration', () => {
     const html = '<a href="/docs/about">About</a><a href="/docs/">Home</a><a href="/docs/missing">Missing</a>';
     const brokenLinksMap = new Map();
     const checkedLinks = new Map();
-    const distPath = path.join(testProjectDir, 'dist');
+    const distPath = fs.realpathSync.native(path.join(testProjectDir, 'dist'));
     const logger = { info: () => {}, error: () => {} };
 
     await checkLinksInHtml(

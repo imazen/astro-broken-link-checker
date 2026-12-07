@@ -2,6 +2,8 @@ import { describe, it, expect, afterAll, vi } from 'vitest';
 import { build } from 'astro';
 import path from 'path';
 import fs from 'fs';
+import os from 'node:os';
+import { pathToFileURL } from 'node:url';
 import astroBrokenLinksChecker from '../index.js';
 
 const testsDir = import.meta.dirname;
@@ -260,3 +262,28 @@ describe('custom linkCheckerDir', () => {
     expect(fs.existsSync(path.join(customDir, '.gitignore'))).toBe(true);
   });
 }, 60000);
+
+describe('HTML discovery', () => {
+  it('does not scan HTML through a directory symlink pointing out of the build', async () => {
+    const root = trackDir(fs.mkdtempSync(path.join(os.tmpdir(), 'checker-scan-')));
+    const outDir = path.join(root, 'dist');
+    const outsideDir = path.join(root, 'outside');
+    const linkCheckerDir = path.join(root, 'report');
+    fs.mkdirSync(outDir);
+    fs.mkdirSync(outsideDir);
+    fs.writeFileSync(path.join(outDir, 'index.html'), '<a href="/missing-inside">Missing inside</a>');
+    fs.writeFileSync(path.join(outsideDir, 'index.html'), '<a href="/missing-outside">Missing outside</a>');
+    fs.symlinkSync(outsideDir, path.join(outDir, 'linked'), 'junction');
+
+    const integration = astroBrokenLinksChecker({ linkCheckerDir });
+    await integration.hooks['astro:config:setup']({ config: {} });
+    await integration.hooks['astro:build:done']({
+      dir: pathToFileURL(outDir),
+      logger: { info() {}, error() {} },
+    });
+
+    const log = fs.readFileSync(path.join(linkCheckerDir, 'broken-links.log'), 'utf-8');
+    expect(log).toContain('Broken link: /missing-inside');
+    expect(log).not.toContain('Broken link: /missing-outside');
+  });
+});
