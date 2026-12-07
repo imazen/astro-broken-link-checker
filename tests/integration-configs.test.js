@@ -1,4 +1,4 @@
-import { describe, it, expect, afterAll } from 'vitest';
+import { describe, it, expect, afterAll, vi } from 'vitest';
 import { build } from 'astro';
 import path from 'path';
 import fs from 'fs';
@@ -44,11 +44,12 @@ async function buildWith(opts) {
     base: opts.base,
     trailingSlash: opts.trailingSlash,
     redirects: opts.redirects || { '/redirected': '/about' },
-    integrations: [astroBrokenLinksChecker({
+    integrations: [opts.integration || astroBrokenLinksChecker({
       checkExternalLinks: opts.checkExternalLinks ?? false,
       cacheExternalLinks: opts.cacheExternalLinks ?? true,
       throwError: opts.throwError ?? false,
       linkCheckerDir,
+      ...opts.checkerOptions,
     })],
     logLevel: 'silent',
   });
@@ -125,16 +126,44 @@ describe('throwError option', () => {
 
 describe('cacheExternalLinks: false', () => {
   it('does not create a cache file', async () => {
-    const result = await buildWith({
-      outDir: './dist-no-cache/',
-      cacheExternalLinks: false,
-      checkExternalLinks: false,
-    });
-
-    const cacheFile = path.join(result.linkCheckerDir, 'verified-external-links.tsv');
-    expect(fs.existsSync(cacheFile)).toBe(false);
+    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const result = await buildWith({
+        outDir: './dist-no-cache/',
+        cacheExternalLinks: false,
+        checkExternalLinks: true,
+      });
+      expect(fetch).toHaveBeenCalled();
+      const cacheFile = path.join(result.linkCheckerDir, 'verified-external-links.tsv');
+      expect(fs.existsSync(cacheFile)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 }, 60000);
+
+describe('external defaults and repeat builds', () => {
+  it('checks and caches external links by default, using fresh results each build', async () => {
+    const linkCheckerDir = path.join(testsDir, '.link-checker-default');
+    const integration = astroBrokenLinksChecker(Object.freeze({ linkCheckerDir }));
+    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const opts = { outDir: './dist-default/', linkCheckerDir, integration };
+      await buildWith(opts);
+      expect(fetch.mock.calls.some(([url]) => url.endsWith('/ok'))).toBe(true);
+      const cachePath = path.join(linkCheckerDir, 'verified-external-links.tsv');
+      expect(fs.readFileSync(cachePath, 'utf-8')).toContain('http://example.invalid/ok\tok\t204\t');
+      fetch.mockClear();
+      const result = await buildWith({ ...opts, root: fixtureDir, redirects: {} });
+      expect(result.logExists).toBe(false);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
 
 describe('no broken links', () => {
   it('does not create a log file when all links are valid', async () => {

@@ -141,3 +141,4 @@ tests/.astro/
 tests/dist-*/
 tests/fixtures/*/dist*/
 tests/fixtures/*/.astro/
+tests/fixtures/*/src/env.d.ts

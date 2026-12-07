@@ -2,12 +2,11 @@
   "name": "astro-broken-links-checker-tests",
   "private": true,
   "scripts": {
-    "build": "npx astro build",
-    "dev": "npx astro dev"
+    "build": "astro build",
+    "dev": "astro dev"
   },
   "dependencies": {
-    "astro": "^6.1.6",
-    "astro-broken-links-checker": "file:..",
-    "execa": "^9.6.1"
+    "astro": "^6.4.8",
+    "astro-broken-links-checker": "file:.."
   }
 }

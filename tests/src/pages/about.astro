@@ -1,4 +1,5 @@
 ---
+const origin = process.env.CHECKER_TEST_ORIGIN ?? 'http://example.invalid';
 ---
 <h1>About Page</h1>
 <a href="/">Home</a>
@@ -7,8 +8,8 @@
 <a href="./relative-broken-link">Relative Broken Link</a>
 <a href="../path/changing/relative-broken-link">Relative Broken Link</a>
 <a href="/broken/with?query=string#fragment">Broken link with query and fragment</a>
-<a href="http://example.invalid/page">Non Existent Page</a>
-<a href="http://example.invalid/page?query=string#fragment">Non Existent Page with query and fragment</a>
-<img src="http://example.invalid/image.jpg" alt="Non Existent Image">
+<a href={origin + '/page'}>Non Existent Page</a>
+<a href={origin + '/page?query=string#fragment'}>Non Existent Page with query and fragment</a>
+<img src={origin + '/image.jpg'} alt="Non Existent Image">
 <img src="/missing.jpg" alt="Non Existent Local Image">
 <img src="/exists.jpg" alt="Real Local Image">

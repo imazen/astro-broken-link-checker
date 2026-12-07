@@ -2,7 +2,7 @@ import {fileURLToPath} from 'url';
 import {join} from 'path';
 import fs from 'fs';
 import {checkLinksInHtml, normalizeHtmlFilePath, loadExternalLinkCache, saveExternalLinkCache} from './check-links.js';
-import fastGlob from 'fast-glob';
+import {glob} from 'tinyglobby';
 import pLimit from 'p-limit';
 
 const LINK_CHECKER_DIR = '.link-checker';
@@ -33,37 +33,36 @@ export default function astroBrokenLinksChecker(options = {}) {
   const linkCheckerDir = options.linkCheckerDir || LINK_CHECKER_DIR;
   const logFilePath = join(linkCheckerDir, BROKEN_LINKS_FILE);
   const verifiedLinksPath = join(linkCheckerDir, VERIFIED_LINKS_FILE);
-  const brokenLinksMap = new Map(); // Map of brokenLink -> Set of documents
-  const checkedLinks = new Map();
-  let externalLinkCache = null;
+  const checkExternalLinks = options.checkExternalLinks === undefined || options.checkExternalLinks;
+  const cacheExternalLinks = checkExternalLinks && options.cacheExternalLinks !== false;
+  let astroConfigRedirects;
+  let trailingSlash;
+  let base;
 
   return {
     name: 'astro-broken-links-checker',
     hooks: {
       'astro:config:setup': async ({config}) => {
-        options.astroConfigRedirects = config.redirects;
-        options.trailingSlash = config.trailingSlash || 'ignore';
+        astroConfigRedirects = config.redirects;
+        trailingSlash = config.trailingSlash || 'ignore';
 
         // Normalize base path: ensure leading slash, strip trailing slash
-        let base = config.base || '';
+        base = config.base || '';
         if (base && !base.startsWith('/')) base = '/' + base;
         if (base.endsWith('/')) base = base.slice(0, -1);
-        options.base = base;
       },
 
       'astro:build:done': async ({dir, logger}) => {
-        const astroConfigRedirects = options.astroConfigRedirects;
         const distPath = fileURLToPath(dir);
-        const htmlFiles = await fastGlob('**/*.html', {cwd: distPath});
+        const htmlFiles = await glob('**/*.html', {cwd: distPath});
         logger.info(`Checking ${htmlFiles.length} html pages for broken links`);
 
         // Ensure link checker directory exists with .gitignore
         ensureLinkCheckerDir(linkCheckerDir);
 
         // Load external link cache if checking external links and caching is enabled
-        const cacheExternalLinks = options.cacheExternalLinks !== false;
-        if (options.checkExternalLinks && cacheExternalLinks) {
-          externalLinkCache = loadExternalLinkCache(verifiedLinksPath);
+        const externalLinkCache = cacheExternalLinks ? loadExternalLinkCache(verifiedLinksPath) : null;
+        if (externalLinkCache) {
           const cachedCount = externalLinkCache.size;
           if (cachedCount > 0) {
             logger.info(`Loaded ${cachedCount} verified external links from cache`);
@@ -71,13 +70,17 @@ export default function astroBrokenLinksChecker(options = {}) {
         }
 
         const startTime = Date.now();
+        const brokenLinksMap = new Map(); // Map of broken link -> set of documents
+        const checkedLinks = new Map();
+        const requestLimit = pLimit(10);
         // Limit concurrent page processing to avoid OOM on large sites
         const pageLimit = pLimit(50);
         const checkHtmlPromises = htmlFiles.map((htmlFile) =>
           pageLimit(async () => {
             const absoluteHtmlFilePath = join(distPath, htmlFile);
             const htmlContent = fs.readFileSync(absoluteHtmlFilePath, 'utf8');
-            const baseUrl = normalizeHtmlFilePath(absoluteHtmlFilePath, distPath);
+            const documentUrl = htmlFile === 'index.html' ? '/' : normalizeHtmlFilePath(absoluteHtmlFilePath, distPath);
+            const baseUrl = base + documentUrl;
             await checkLinksInHtml(
               htmlContent,
               brokenLinksMap,
@@ -87,10 +90,11 @@ export default function astroBrokenLinksChecker(options = {}) {
               distPath,
               astroConfigRedirects,
               logger,
-              options.checkExternalLinks,
-              options.trailingSlash,
+              checkExternalLinks,
+              trailingSlash,
               externalLinkCache,
-              options.base,
+              base,
+              requestLimit,
             );
           })
         );
@@ -98,7 +102,7 @@ export default function astroBrokenLinksChecker(options = {}) {
         await Promise.all(checkHtmlPromises);
 
         // Save external link cache if checking external links and caching is enabled
-        if (options.checkExternalLinks && cacheExternalLinks && externalLinkCache) {
+        if (externalLinkCache) {
           saveExternalLinkCache(verifiedLinksPath, externalLinkCache);
           logger.info(`Saved ${externalLinkCache.size} verified external links to cache`);
         }
