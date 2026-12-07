@@ -56,6 +56,39 @@ export function saveExternalLinkCache(cachePath, cache) {
   fs.writeFileSync(cachePath, lines.join('\n'), 'utf8');
 }
 
+export function createIgnoreMatcher(ignore) {
+  const patterns = Array.isArray(ignore) ? ignore : ignore == null ? [] : [ignore];
+  const matchers = patterns.map((pattern) => {
+    if (typeof pattern === 'function') {
+      return pattern;
+    }
+    if (pattern instanceof RegExp) {
+      const regex = new RegExp(pattern);
+      return (link) => {
+        regex.lastIndex = 0;
+        return regex.test(link);
+      };
+    }
+    if (typeof pattern === 'string' && pattern.trim()) {
+      const source = pattern.split(/(\*\*|\*|\?)/).map((part) => {
+        switch (part) {
+          case '**': return '.*';
+          case '*': return '[^/]*';
+          case '?': return '[^/]';
+          default: return part.replace(/[|\\{}()[\]^$+*?.]/g, '\\$&');
+        }
+      }).join('');
+      const regex = new RegExp('^' + source + '$');
+      return (link) => regex.test(link);
+    }
+    throw new TypeError('ignore patterns must be non-empty strings, regular expressions, or functions');
+  });
+
+  return (raw, resolved = raw) => matchers.some((matches) =>
+    matches(raw) === true || (raw !== resolved && matches(resolved) === true)
+  );
+}
+
 export async function checkLinksInHtml(
   htmlContent,
   brokenLinksMap,
@@ -70,6 +103,7 @@ export async function checkLinksInHtml(
   externalLinkCache = null,
   base = '',
   requestLimit = pLimit(10),
+  isIgnored = () => false,
 ) {
   const root = parse(htmlContent);
   const links = [
@@ -101,6 +135,10 @@ export async function checkLinksInHtml(
         }
       } catch (err) {
         logger.error(`Invalid URL in ${normalizePath(documentPath)} ${link} ${err}`);
+        return;
+      }
+
+      if (isIgnored(link, fetchLink)) {
         return;
       }
 

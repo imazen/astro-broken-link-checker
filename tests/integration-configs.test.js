@@ -144,24 +144,55 @@ describe('cacheExternalLinks: false', () => {
 }, 60000);
 
 describe('external defaults and repeat builds', () => {
-  it('checks and caches external links by default, using fresh results each build', async () => {
+  it('skips external checks by default and clears stale findings on another build', async () => {
     const linkCheckerDir = path.join(testsDir, '.link-checker-default');
     const integration = astroBrokenLinksChecker(Object.freeze({ linkCheckerDir }));
     const fetch = vi.fn(async () => new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', fetch);
     try {
       const opts = { outDir: './dist-default/', linkCheckerDir, integration };
-      await buildWith(opts);
-      expect(fetch.mock.calls.some(([url]) => url.endsWith('/ok'))).toBe(true);
+      const broken = await buildWith(opts);
+      expect(broken.logContent).toContain('/non-existent-page');
       const cachePath = path.join(linkCheckerDir, 'verified-external-links.tsv');
-      expect(fs.readFileSync(cachePath, 'utf-8')).toContain('http://example.invalid/ok\tok\t204\t');
-      fetch.mockClear();
+      expect(fs.existsSync(cachePath)).toBe(false);
       const result = await buildWith({ ...opts, root: fixtureDir, redirects: {} });
       expect(result.logExists).toBe(false);
       expect(fetch).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it('uses the saved cache on a repeated build when external checking is enabled', async () => {
+    const linkCheckerDir = path.join(testsDir, '.link-checker-enabled');
+    const integration = astroBrokenLinksChecker({ linkCheckerDir, checkExternalLinks: true });
+    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const opts = { outDir: './dist-external/', linkCheckerDir, integration };
+      await buildWith(opts);
+      expect(fetch.mock.calls.some(([url]) => url.endsWith('/ok'))).toBe(true);
+      const cachePath = path.join(linkCheckerDir, 'verified-external-links.tsv');
+      expect(fs.readFileSync(cachePath, 'utf-8')).toContain('http://example.invalid/ok\tok\t204\t');
+      fetch.mockClear();
+      await buildWith(opts);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('ignore option', () => {
+  it('omits ignored destinations from the build report while keeping other failures', async () => {
+    const result = await buildWith({
+      outDir: './dist-ignored/',
+      checkerOptions: { ignore: ['/non-existent-page', '/about/relative-broken-link', /\/missing\.jpg$/] },
+    });
+    expect(result.logContent).not.toContain('/non-existent-page');
+    expect(result.logContent).not.toContain('Broken link: ./relative-broken-link');
+    expect(result.logContent).not.toContain('Broken link: /missing.jpg');
+    expect(result.logContent).toContain('Broken link: /another-missing-page');
   });
 });
 

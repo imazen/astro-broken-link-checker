@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
-import { checkLinksInHtml, normalizeHtmlFilePath, loadExternalLinkCache, saveExternalLinkCache } from '../check-links.js';
+import { checkLinksInHtml, createIgnoreMatcher, normalizeHtmlFilePath, loadExternalLinkCache, saveExternalLinkCache } from '../check-links.js';
 
 let distPath;
 const logger = { info: () => {}, error: () => {} };
@@ -31,11 +31,13 @@ async function getBrokenLinks(html, opts = {}) {
     checkedLinks,
     opts.distPath ?? distPath,
     opts.redirects || {},
-    logger,
+    opts.logger || logger,
     opts.checkExternalLinks ?? false,
     opts.trailingSlash || 'ignore',
     opts.externalLinkCache || null,
     opts.base || '',
+    undefined,
+    createIgnoreMatcher(opts.ignore),
   );
   return brokenLinksMap;
 }
@@ -81,6 +83,56 @@ describe('trailingSlash enforcement', () => {
     );
     expect(map.has('/about/')).toBe(true);
     expect(map.has('/')).toBe(false);
+  });
+});
+
+describe('ignore patterns', () => {
+  it('matches literal characters, one segment, multiple segments, and one character', () => {
+    const matches = createIgnoreMatcher(['/literal+[1].html', '/one/*', '/deep/**', '/page-?']);
+    expect(matches('/literal+[1].html')).toBe(true);
+    expect(matches('/one/image')).toBe(true);
+    expect(matches('/one/nested/image')).toBe(false);
+    expect(matches('/deep/nested/image')).toBe(true);
+    expect(matches('/page-1')).toBe(true);
+    expect(matches('/page-12')).toBe(false);
+  });
+
+  it('handles repeated calls to global and sticky regexes without changing the supplied regex', () => {
+    const global = /legacy/g;
+    const sticky = /\/draft/y;
+    sticky.lastIndex = 4;
+    const matches = createIgnoreMatcher([global, sticky]);
+    expect(matches('/legacy/a')).toBe(true);
+    expect(matches('/legacy/b')).toBe(true);
+    expect(matches('/draft/a')).toBe(true);
+    expect(matches('/draft/b')).toBe(true);
+    expect(matches('/x/draft/c')).toBe(false);
+    expect(sticky.lastIndex).toBe(4);
+    expect(global.lastIndex).toBe(0);
+  });
+
+  it('checks raw and resolved forms before fetching or enforcing trailing slashes', async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const html = '<a href="./missing">Page</a><img src="//example.invalid/x?draft=1"><a href="/other">Broken</a>';
+      const map = await getBrokenLinks(html, {
+        baseUrl: '/docs/about/',
+        base: '/docs',
+        trailingSlash: 'always',
+        checkExternalLinks: true,
+        ignore: ['/docs/about/missing', (link) => link.includes('?draft=')],
+      });
+      expect([...map.keys()]).toEqual(['/other']);
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('rejects invalid patterns at configuration time', () => {
+    expect(() => createIgnoreMatcher([' '])).toThrow(TypeError);
+    expect(() => createIgnoreMatcher([42])).toThrow(TypeError);
   });
 });
 
@@ -179,6 +231,15 @@ describe('isValidUrl filtering', () => {
 });
 
 describe('external requests', () => {
+  it('logs malformed URLs and keeps checking the other links', async () => {
+    const error = vi.fn();
+    const map = await getBrokenLinks('<a href="https://[">Invalid</a><a href="/missing">Missing</a>', {
+      logger: { error },
+    });
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Invalid URL'));
+    expect([...map.keys()]).toEqual(['/missing']);
+  });
+
   it('coalesces in-flight checks across pages and reports each source', async () => {
     const fetch = vi.fn(async () => new Response('missing', { status: 404 }));
     vi.stubGlobal('fetch', fetch);
