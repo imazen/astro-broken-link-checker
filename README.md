@@ -8,6 +8,8 @@ An Astro integration that checks for broken links in your website during static 
 npm install astro-broken-links-checker
 ```
 
+With pnpm, use `pnpm add astro-broken-links-checker`. A project that enforces a [minimum release age](https://pnpm.io/settings/dependency-resolution#minimumreleaseage) may need to wait for a new version to reach that age.
+
 Then add it to your `astro.config.mjs`:
 
 ```js
