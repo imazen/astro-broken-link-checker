@@ -3,77 +3,84 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
     branches: [main]
+  release:
+    types: [published]
 
-# Superseded runs only waste runner queue — particularly the macOS
-# jobs, which wait on GitHub's scarcest pool. Only the newest
-# commit's run matters per ref.
+permissions:
+  contents: read
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   test:
-    runs-on: ubuntu-latest
-
+    if: github.repository_owner == 'imazen'
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
+        os: [ubuntu-latest]
         node-version: [20.x, 22.x, 24.x]
-        astro-version: ['^4', '^5'] # Astro 4 and 5
+        astro-version: ['4.16.19', '5.18.2', '6.4.8']
+        exclude:
+          - node-version: 20.x
+            astro-version: '6.4.8'
+        include:
+          - os: macos-latest
+            node-version: 24.x
+            astro-version: '6.4.8'
+          - os: windows-latest
+            node-version: 24.x
+            astro-version: '6.4.8'
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-
-      - name: Use Node.js ${{ matrix.node-version }}
-        uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
-          cache: 'npm'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tests/package-lock.json
+      - run: npm ci
+      - name: Install the locked fixture
+        if: matrix.astro-version == '6.4.8'
+        run: npm ci --prefix tests
+      - name: Install the fixture with an older Astro version
+        if: matrix.astro-version != '6.4.8'
+        run: npm install --prefix tests --no-save --package-lock=false astro@${{ matrix.astro-version }}
+      - run: npm run test:coverage
 
-      - name: Install dependencies
-        run: npm install
-
-      - name: Build the integration (if necessary)
-        run: npm run build
-
-      - name: Install test project dependencies with Astro ${{ matrix.astro-version }}
-        working-directory: tests
-        run: |
-          npm install astro@${{ matrix.astro-version }}
-          npm install
-
-      - name: Run tests with Astro ${{ matrix.astro-version }}
-        run: npm test
   publish:
     needs: test
+    if: github.repository_owner == 'imazen' && github.event_name == 'release' && !github.event.release.prerelease
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       id-token: write
       contents: read
 
     steps:
-      - uses: actions/checkout@v6
-
-      - name: Use Node.js
-        uses: actions/setup-node@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24.x'
-          registry-url: 'https://registry.npmjs.org'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Build
-        run: npm run build
-
-      - name: Publish to npm (skip if version already published)
+          node-version: 24.x
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      - run: npm run build
+      - name: Publish the tagged version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           PACKAGE_VERSION=$(node -p "require('./package.json').version")
-          PUBLISHED=$(npm view astro-broken-links-checker@"$PACKAGE_VERSION" version 2>/dev/null || true)
-          if [ "$PUBLISHED" = "$PACKAGE_VERSION" ]; then
+          if [ "$RELEASE_TAG" != "v$PACKAGE_VERSION" ]; then
+            echo "::error::Tag $RELEASE_TAG does not match package version $PACKAGE_VERSION"
+            exit 1
+          fi
+          if [ "$(npm view "astro-broken-links-checker@$PACKAGE_VERSION" version)" = "$PACKAGE_VERSION" ]; then
             echo "Version $PACKAGE_VERSION already published, skipping."
           else
             npm publish --provenance --access public

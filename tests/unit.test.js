@@ -1,20 +1,23 @@
-import { describe, it, expect, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
-import { execa } from 'execa';
 import { checkLinksInHtml, normalizeHtmlFilePath, loadExternalLinkCache, saveExternalLinkCache } from '../check-links.js';
 
-const testsDir = import.meta.dirname;
-const distPath = path.join(testsDir, 'dist');
+let distPath;
 const logger = { info: () => {}, error: () => {} };
 
-// Ensure the default test site is built so dist/ exists for file-existence checks
-beforeAll(async () => {
-  if (!fs.existsSync(path.join(distPath, 'index.html'))) {
-    await execa('npm', ['run', 'build'], { cwd: testsDir });
+beforeAll(() => {
+  distPath = fs.mkdtempSync(path.join(os.tmpdir(), 'checker-unit-'));
+  fs.mkdirSync(path.join(distPath, 'about'));
+  for (const file of ['index.html', 'about/index.html', 'exists.jpg']) {
+    fs.writeFileSync(path.join(distPath, file), '');
   }
-}, 60000);
+});
+
+afterAll(() => {
+  fs.rmSync(distPath, { recursive: true });
+});
 
 // Helper: run checkLinksInHtml and return broken link keys
 async function getBrokenLinks(html, opts = {}) {
@@ -163,6 +166,7 @@ describe('isValidUrl filtering', () => {
       '<a href="mailto:user@example.com">Email</a>',
       '<a href="tel:+1234567890">Call</a>',
       '<a href="javascript:void(0)">JS</a>',
+      '<img src="data:image/gif;base64,AA==">',
       '<a href="#section">Anchor</a>',
       '<a href="">Empty</a>',
       '<a href="/non-existent">Broken</a>',
@@ -171,6 +175,40 @@ describe('isValidUrl filtering', () => {
     // Only the actual broken internal link should be flagged
     expect(map.size).toBe(1);
     expect(map.has('/non-existent')).toBe(true);
+  });
+});
+
+describe('external requests', () => {
+  it('coalesces in-flight checks across pages and reports each source', async () => {
+    const fetch = vi.fn(async () => new Response('missing', { status: 404 }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const opts = { checkedLinks: new Map(), brokenLinksMap: new Map(), checkExternalLinks: true };
+      const url = 'https://example.invalid/missing';
+      await Promise.all([
+        getBrokenLinks(`<a href="${url}">Absolute</a>`, { ...opts, documentPath: path.join(distPath, 'a.html') }),
+        getBrokenLinks('<img src="//example.invalid/missing">', { ...opts, documentPath: path.join(distPath, 'b.html') }),
+      ]);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(opts.brokenLinksMap.get(url)).toEqual(new Set(['/a']));
+      expect(opts.brokenLinksMap.get('//example.invalid/missing')).toEqual(new Set(['/b']));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('retries connection resets reported as fetch error causes', async () => {
+    const fetch = vi.fn()
+      .mockRejectedValueOnce(new TypeError('fetch failed', { cause: { code: 'ECONNRESET' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const map = await getBrokenLinks('<a href="https://example.invalid/ok">OK</a>', { checkExternalLinks: true });
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(map.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

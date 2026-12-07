@@ -1,6 +1,6 @@
 {
   "name": "astro-broken-links-checker",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "An Astro integration that checks for broken internal and external links during static builds.",
   "main": "index.js",
   "type": "module",
@@ -33,17 +33,18 @@
   },
   "homepage": "https://github.com/imazen/astro-broken-link-checker#readme",
   "dependencies": {
-    "fast-glob": "^3.3.3",
-    "node-html-parser": "^7.0.1",
-    "p-limit": "^7.2.0"
+    "node-html-parser": "^7.1.0",
+    "p-limit": "^6.2.0",
+    "tinyglobby": "^0.2.17"
   },
   "devDependencies": {
+    "@vitest/coverage-v8": "^4.1.12",
     "execa": "^9.6.1",
-    "vitest": "^4.0.16"
+    "vitest": "^4.1.12"
   },
   "scripts": {
     "build": "echo 'no build needed'",
-    "test": "cd tests && npm run build && cd .. && vitest",
+    "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:watch": "vitest --watch"
   }

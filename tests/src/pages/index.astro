@@ -1,8 +1,9 @@
 ---
+const origin = process.env.CHECKER_TEST_ORIGIN ?? 'http://example.invalid';
 ---
 <h1>Home Page</h1>
 <a href="/about">About</a>
 <a href="/non-existent-page">Broken Link</a>
-<a href="https://microsoft.com">Valid external link</a>
-<a href="https://microsoft.com/en-gb/">Valid external link with trailing slash</a>
+<a href={origin + '/ok'}>Valid external link</a>
+<a href={origin + '/ok/en-gb/'}>Valid external link with trailing slash</a>
 <a href="/redirected">Redirected link</a>

@@ -1,6 +1,8 @@
 import { execa } from 'execa';
 import fs from 'fs';
 import path from 'path';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { checkLinksInHtml } from '../check-links.js';
 
@@ -8,9 +10,19 @@ const testProjectDir = path.join(__dirname);
 const linkCheckerDir = path.join(testProjectDir, '.link-checker');
 
 describe('Astro Broken Links Checker Integration', () => {
-  let buildResult;
   const logFilePath = path.join(linkCheckerDir, 'broken-links.log');
   const verifiedLinksPath = path.join(linkCheckerDir, 'verified-external-links.tsv');
+  const server = createServer((request, response) => {
+    response.writeHead(request.url.startsWith('/ok') ? 200 : 404).end();
+  });
+  let origin;
+
+  function buildFixture() {
+    return execa('npm', ['run', 'build'], {
+      cwd: testProjectDir,
+      env: { CHECKER_TEST_ORIGIN: origin },
+    });
+  }
 
   beforeAll(async () => {
     // Delete .link-checker directory if exists (fresh start)
@@ -18,21 +30,21 @@ describe('Astro Broken Links Checker Integration', () => {
       fs.rmSync(linkCheckerDir, { recursive: true });
     }
 
-    // Ensure the integration is built
-    await execa('npm', ['run', 'build'], { cwd: path.join(__dirname, '..') });
-
-    // Install dependencies for the test project
-    await execa('npm', ['install'], { cwd: testProjectDir });
-
-    // Run the build process of the test project
-    buildResult = await execa('npm', ['run', 'build'], { cwd: testProjectDir });
-
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    origin = `http://127.0.0.1:${server.address().port}`;
+    await buildFixture();
   }, 60000);
 
-  afterAll(() => {
+  afterAll(async () => {
     // Clean up
     if (fs.existsSync(logFilePath)) {
       fs.unlinkSync(logFilePath);
+    }
+    if (server.listening) {
+      const closed = once(server, 'close');
+      server.close();
+      await closed;
     }
   });
 
@@ -48,9 +60,9 @@ describe('Astro Broken Links Checker Integration', () => {
     expect(logContent).toContain('/trailing-slash/');
     expect(logContent).toContain('./relative-broken-link');
     expect(logContent).toContain('../path/changing/relative-broken-link');
-    expect(logContent).toContain('http://example.invalid/page');
-    expect(logContent).toContain('http://example.invalid/page?query=string#fragment');
-    expect(logContent).toContain('http://example.invalid/image.jpg');
+    expect(logContent).toContain(origin + '/page');
+    expect(logContent).toContain(origin + '/page?query=string#fragment');
+    expect(logContent).toContain(origin + '/image.jpg');
     expect(logContent).toContain('/missing.jpg');
 
     expect(logContent).toContain('Found in');
@@ -60,7 +72,7 @@ describe('Astro Broken Links Checker Integration', () => {
     const logContent = fs.readFileSync(logFilePath, 'utf-8');
     expect(logContent).not.toContain('Broken link: /about');
     expect(logContent).not.toContain('Broken link: /\n');
-    expect(logContent).not.toContain('Broken link: https://microsoft.com');
+    expect(logContent).not.toContain('Broken link: ' + origin + '/ok');
     expect(logContent).not.toContain('Broken link: /redirected');
     expect(logContent).not.toContain('Broken link: /exists.jpg');
   });
@@ -96,14 +108,14 @@ describe('Astro Broken Links Checker Integration', () => {
 
   it('should use cached external links on subsequent builds', async () => {
     // Add the failing URL to the cache as "verified"
-    const cacheEntry = `http://example.invalid/page\tok\t200\t${new Date().toISOString()}`;
+    const cacheEntry = `${origin}/page\tok\t200\t${new Date().toISOString()}`;
     fs.writeFileSync(verifiedLinksPath, cacheEntry, 'utf-8');
 
     // Rebuild
-    await execa('npm', ['run', 'build'], { cwd: testProjectDir });
+    await buildFixture();
 
     // Should NOT appear in broken links now (cached as valid)
     const logContent = fs.readFileSync(logFilePath, 'utf-8');
-    expect(logContent).not.toContain('Broken link: http://example.invalid/page\n');
+    expect(logContent).not.toContain('Broken link: ' + origin + '/page\n');
   }, 60000);
 });
