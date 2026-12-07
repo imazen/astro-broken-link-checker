@@ -1,7 +1,13 @@
 import {fileURLToPath} from 'url';
 import {join} from 'path';
 import fs from 'fs';
-import {checkLinksInHtml, normalizeHtmlFilePath, loadExternalLinkCache, saveExternalLinkCache} from './check-links.js';
+import {
+  checkLinksInHtml,
+  createIgnoreMatcher,
+  normalizeHtmlFilePath,
+  loadExternalLinkCache,
+  saveExternalLinkCache,
+} from './check-links.js';
 import {glob} from 'tinyglobby';
 import pLimit from 'p-limit';
 
@@ -33,8 +39,9 @@ export default function astroBrokenLinksChecker(options = {}) {
   const linkCheckerDir = options.linkCheckerDir || LINK_CHECKER_DIR;
   const logFilePath = join(linkCheckerDir, BROKEN_LINKS_FILE);
   const verifiedLinksPath = join(linkCheckerDir, VERIFIED_LINKS_FILE);
-  const checkExternalLinks = options.checkExternalLinks === undefined || options.checkExternalLinks;
+  const checkExternalLinks = options.checkExternalLinks ?? false;
   const cacheExternalLinks = checkExternalLinks && options.cacheExternalLinks !== false;
+  const isIgnored = createIgnoreMatcher(options.ignore);
   let astroConfigRedirects;
   let trailingSlash;
   let base;
@@ -95,6 +102,7 @@ export default function astroBrokenLinksChecker(options = {}) {
               externalLinkCache,
               base,
               requestLimit,
+              isIgnored,
             );
           })
         );

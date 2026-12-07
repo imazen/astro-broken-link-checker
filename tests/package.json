@@ -6,7 +6,7 @@
     "dev": "astro dev"
   },
   "dependencies": {
-    "astro": "^6.4.8",
+    "astro": "^7.4.14",
     "astro-broken-links-checker": "file:.."
   }
 }
