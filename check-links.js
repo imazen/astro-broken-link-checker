@@ -4,6 +4,8 @@ import {URL} from 'url';
 import path from 'path';
 import pLimit from 'p-limit';
 
+const SITE_ORIGIN = 'https://localhost';
+
 /**
  * Load verified external links from a TSV cache file.
  * Format: URL\tok\tstatus_code\ttimestamp
@@ -105,6 +107,7 @@ export async function checkLinksInHtml(
   requestLimit = pLimit(10),
   isIgnored = () => false,
 ) {
+  const documentUrl = SITE_ORIGIN + baseUrl;
   const root = parse(htmlContent);
   const links = [
     ...root.querySelectorAll('a[href]').map((el) => el.getAttribute('href')),
@@ -113,6 +116,25 @@ export async function checkLinksInHtml(
 
   const pageLimit = pLimit(10);
 
+  function resolveLink(href, from) {
+    try {
+      const url = new URL(href, from);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        return null;
+      }
+      if (/^https?:\/\//i.test(href)) {
+        return href;
+      }
+      if (/^[/\\]{2}/.test(href) || url.origin !== SITE_ORIGIN) {
+        return url.href;
+      }
+      return distPath ? url.pathname : href;
+    } catch (err) {
+      logger.error('Invalid URL in ' + normalizePath(documentPath) + ' ' + href + ' ' + err);
+      return null;
+    }
+  }
+
   const checkLinkPromises = links.map((link) =>
     pageLimit(async () => {
       const href = link.trim();
@@ -120,25 +142,8 @@ export async function checkLinksInHtml(
         return;
       }
 
-      let fetchLink;
-      try {
-        const url = new URL(href, 'https://localhost' + baseUrl);
-        if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-          return;
-        }
-        if (/^https?:\/\//i.test(href)) {
-          fetchLink = href;
-        } else if (/^[/\\]{2}/.test(href) || url.origin !== 'https://localhost') {
-          fetchLink = url.href;
-        } else {
-          fetchLink = distPath ? url.pathname : href;
-        }
-      } catch (err) {
-        logger.error(`Invalid URL in ${normalizePath(documentPath)} ${link} ${err}`);
-        return;
-      }
-
-      if (isIgnored(link, fetchLink)) {
+      let fetchLink = resolveLink(href, documentUrl);
+      if (fetchLink === null || isIgnored(link, fetchLink)) {
         return;
       }
 
@@ -148,7 +153,12 @@ export async function checkLinksInHtml(
         : fetchLink;
       const redirect = astroConfigRedirects[fetchLink] || astroConfigRedirects[redirectKey];
       if (redirect) {
-        fetchLink = redirect.destination ? redirect.destination : redirect;
+        const destination = typeof redirect === 'string' ? redirect : redirect.destination;
+        const redirectUrl = fetchLink.startsWith('/') ? SITE_ORIGIN + fetchLink : fetchLink;
+        fetchLink = resolveLink(destination.trim(), redirectUrl);
+        if (fetchLink === null) {
+          return;
+        }
       }
 
       let check = checkedLinks.get(fetchLink);
@@ -172,6 +182,24 @@ export async function checkLinksInHtml(
   await Promise.all(checkLinkPromises);
 }
 
+function isWithinOutput(distPath, candidate) {
+  const relative = path.relative(distPath, candidate);
+  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+}
+
+// distPath is the canonical build directory.
+export function resolveOutputPath(distPath, candidate) {
+  if (!isWithinOutput(distPath, candidate)) {
+    return null;
+  }
+  try {
+    const resolved = fs.realpathSync.native(candidate);
+    return isWithinOutput(distPath, resolved) ? resolved : null;
+  } catch {
+    return null;
+  }
+}
+
 function checkInternalLink(link, distPath, trailingSlash, base) {
   let relativePath = link;
   if (base && relativePath.startsWith(base + '/')) {
@@ -192,7 +220,7 @@ function checkInternalLink(link, distPath, trailingSlash, base) {
     path.join(distPath, relativePath, 'index.html'),
     path.join(distPath, `${relativePath}.html`),
   ];
-  return possiblePaths.some((candidate) => fs.existsSync(candidate));
+  return possiblePaths.some((candidate) => resolveOutputPath(distPath, candidate) !== null);
 }
 
 async function checkExternalLink(link, logger, cache) {

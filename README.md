@@ -60,6 +60,7 @@ Each pattern sees the original attribute value and, if different, its resolved p
 - **Parallel processing**: Each build checks up to 50 pages and makes up to 10 HTTP requests concurrently.
 - **Base path support**: Respects Astro's `base` config, stripping the prefix before checking file existence.
 - **Redirect awareness**: Follows redirects defined in `astro.config.mjs`.
+- **Build output boundary**: Internal links must resolve within the build directory. HTML discovery skips symlinked directories.
 - **Trailing slash enforcement**: Respects Astro's `trailingSlash` setting and flags links that violate it.
 - **Timeouts and retries**: External requests have a 3-second timeout per attempt. Connection resets and timeouts get up to three total attempts with exponential backoff.
 - **Disk caching**: Verified external links are cached to `.link-checker/verified-external-links.tsv`. Commit this file to skip re-checking on CI.

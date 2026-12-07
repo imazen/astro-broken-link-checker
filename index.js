@@ -6,6 +6,7 @@ import {
   createIgnoreMatcher,
   normalizeHtmlFilePath,
   loadExternalLinkCache,
+  resolveOutputPath,
   saveExternalLinkCache,
 } from './check-links.js';
 import {glob} from 'tinyglobby';
@@ -60,8 +61,8 @@ export default function astroBrokenLinksChecker(options = {}) {
       },
 
       'astro:build:done': async ({dir, logger}) => {
-        const distPath = fileURLToPath(dir);
-        const htmlFiles = await glob('**/*.html', {cwd: distPath});
+        const distPath = fs.realpathSync.native(fileURLToPath(dir));
+        const htmlFiles = await glob('**/*.html', {cwd: distPath, followSymbolicLinks: false});
         logger.info(`Checking ${htmlFiles.length} html pages for broken links`);
 
         // Ensure link checker directory exists with .gitignore
@@ -85,7 +86,11 @@ export default function astroBrokenLinksChecker(options = {}) {
         const checkHtmlPromises = htmlFiles.map((htmlFile) =>
           pageLimit(async () => {
             const absoluteHtmlFilePath = join(distPath, htmlFile);
-            const htmlContent = fs.readFileSync(absoluteHtmlFilePath, 'utf8');
+            const resolvedHtmlFilePath = resolveOutputPath(distPath, absoluteHtmlFilePath);
+            if (resolvedHtmlFilePath === null) {
+              return;
+            }
+            const htmlContent = fs.readFileSync(resolvedHtmlFilePath, 'utf8');
             const documentUrl = htmlFile === 'index.html' ? '/' : normalizeHtmlFilePath(absoluteHtmlFilePath, distPath);
             const baseUrl = base + documentUrl;
             await checkLinksInHtml(

@@ -5,6 +5,7 @@
 - Support Astro 7, tested with Astro 7.4.14. Requires Node.js 22.23.4 or later. Astro 4, 5, and 6 remain in the compatibility matrix.
 - External checking is opt-in. Set `checkExternalLinks: true` to retain the 1.x default.
 - Add `ignore` for links that only exist after deployment. It accepts string patterns, regular expressions, predicates, or a list of patterns (#39, #54).
+- Resolve redirect destinations as URLs and keep internal file checks within the build output, including when a path contains symlinks.
 
 ## [1.1.1]
 

@@ -2,21 +2,23 @@ import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import path from 'path';
 import fs from 'fs';
 import os from 'os';
-import { checkLinksInHtml, createIgnoreMatcher, normalizeHtmlFilePath, loadExternalLinkCache, saveExternalLinkCache } from '../check-links.js';
+import { checkLinksInHtml, createIgnoreMatcher, normalizeHtmlFilePath, loadExternalLinkCache, resolveOutputPath, saveExternalLinkCache } from '../check-links.js';
 
+let fixtureRoot;
 let distPath;
 const logger = { info: () => {}, error: () => {} };
 
 beforeAll(() => {
-  distPath = fs.mkdtempSync(path.join(os.tmpdir(), 'checker-unit-'));
-  fs.mkdirSync(path.join(distPath, 'about'));
+  fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'checker-unit-'));
+  fs.mkdirSync(path.join(fixtureRoot, 'dist', 'about'), { recursive: true });
+  distPath = fs.realpathSync.native(path.join(fixtureRoot, 'dist'));
   for (const file of ['index.html', 'about/index.html', 'exists.jpg']) {
     fs.writeFileSync(path.join(distPath, file), '');
   }
 });
 
 afterAll(() => {
-  fs.rmSync(distPath, { recursive: true });
+  fs.rmSync(fixtureRoot, { recursive: true });
 });
 
 // Helper: run checkLinksInHtml and return broken link keys
@@ -210,6 +212,65 @@ describe('base path with redirects', () => {
     );
     expect(map.has('/docs/redirected')).toBe(false);
   });
+
+  it('resolves relative redirect destinations against the redirect source', async () => {
+    const map = await getBrokenLinks(
+      '<a href="/docs/archive/old">Old</a><a href="/docs/archive/missing">Missing</a>',
+      {
+        base: '/docs',
+        baseUrl: '/docs/current/',
+        redirects: {
+          '/archive/old': { status: 302, destination: '../about/?source=archive#section' },
+          '/archive/missing': '../not-produced?source=archive',
+        },
+      },
+    );
+    expect([...map.keys()]).toEqual(['/docs/archive/missing']);
+  });
+
+  it('resolves redirect paths inside the output directory', async () => {
+    fs.writeFileSync(path.join(fixtureRoot, 'sibling.html'), '');
+    const map = await getBrokenLinks('<a href="/redirected">Redirected</a>', {
+      redirects: { '/redirected': '/../sibling' },
+    });
+    expect([...map.keys()]).toEqual(['/redirected']);
+  });
+
+  it('allows a redirect to the base root and skips destinations outside HTTP and HTTPS', async () => {
+    const map = await getBrokenLinks('<a href="/docs/home">Home</a><a href="/docs/contact">Contact</a>', {
+      base: '/docs',
+      trailingSlash: 'never',
+      redirects: { '/home': '/docs', '/contact': 'mailto:contact@example.com' },
+    });
+    expect(map.size).toBe(0);
+  });
+});
+
+describe('build output containment', () => {
+  it('rejects an adjacent path before resolving it on disk', () => {
+    const realpath = vi.spyOn(fs.realpathSync, 'native');
+    try {
+      expect(resolveOutputPath(distPath, path.join(fixtureRoot, 'dist-adjacent', 'asset.html'))).toBeNull();
+      expect(realpath).not.toHaveBeenCalled();
+    } finally {
+      realpath.mockRestore();
+    }
+  });
+
+  it('accepts links through an in-tree symlink and rejects targets outside the output directory', async () => {
+    const siblingDir = path.join(fixtureRoot, 'dist-other');
+    fs.mkdirSync(siblingDir);
+    fs.writeFileSync(path.join(siblingDir, 'index.html'), '');
+    fs.writeFileSync(path.join(siblingDir, 'outside.html'), '');
+    fs.symlinkSync(siblingDir, path.join(distPath, 'outside'), 'junction');
+    fs.symlinkSync(path.join(distPath, 'about'), path.join(distPath, 'inside'), 'junction');
+    const map = await getBrokenLinks([
+      '<a href="/inside/">Inside</a>',
+      '<a href="/outside/">Outside directory</a>',
+      '<a href="/outside/outside">Outside page</a>',
+    ].join(''));
+    expect([...map.keys()].sort()).toEqual(['/outside/', '/outside/outside']);
+  });
 });
 
 describe('isValidUrl filtering', () => {
@@ -267,6 +328,19 @@ describe('external requests', () => {
       const map = await getBrokenLinks('<a href="https://example.invalid/ok">OK</a>', { checkExternalLinks: true });
       expect(fetch).toHaveBeenCalledTimes(2);
       expect(map.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('reports a non-retryable network error without requesting the link again', async () => {
+    const fetch = vi.fn().mockRejectedValue(new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } }));
+    vi.stubGlobal('fetch', fetch);
+    try {
+      const url = 'https://example.invalid/unknown';
+      const map = await getBrokenLinks(`<a href="${url}">Unknown host</a>`, { checkExternalLinks: true });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(map.has(url)).toBe(true);
     } finally {
       vi.unstubAllGlobals();
     }
