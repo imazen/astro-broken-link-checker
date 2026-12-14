@@ -33,7 +33,7 @@
   },
   "homepage": "https://github.com/imazen/astro-broken-link-checker#readme",
   "dependencies": {
-    "node-html-parser": "^7.1.0",
+    "node-html-parser": "^9.0.22",
     "p-limit": "^7.3.3",
     "tinyglobby": "^0.2.17"
   },
